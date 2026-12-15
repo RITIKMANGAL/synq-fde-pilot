@@ -373,7 +373,7 @@ try {
     $archivePath = Join-Path $distDir 'synq-fde-pilot-source.zip'
     $tempArchive = Join-Path $distDir 'synq-fde-pilot-source.tmp.zip'
     if (Test-Path -LiteralPath $tempArchive) { Remove-Item -LiteralPath $tempArchive -Force }
-    $rootFiles = @('.env.example','.gitignore','.dockerignore','Dockerfile','docker-compose.yml','requirements.txt','alembic.ini','events.jsonl','Synq AI - FDE Candidate Exercise.md','README.md','OPERATIONS.md','AI_USAGE_DISCLOSURE.md','evidence/local-verification.md')
+    $rootFiles = @('.env.example','.gitignore','.dockerignore','Dockerfile','docker-compose.yml','requirements.txt','alembic.ini','events.jsonl','Synq AI - FDE Candidate Exercise.md','README.md','OPERATIONS.md','evidence/local-verification.md')
     $sourceDirs = @('app','alembic','scripts','tests')
     $sourceFiles = New-Object System.Collections.Generic.List[string]
     foreach ($file in $rootFiles) { $sourceFiles.Add((Join-Path $projectRoot $file)) }
@@ -400,7 +400,7 @@ try {
     $verify = [IO.Compression.ZipFile]::OpenRead($tempArchive)
     try {
         $entries = @($verify.Entries | ForEach-Object { $_.FullName })
-        foreach ($required in @('events.jsonl','README.md','OPERATIONS.md','AI_USAGE_DISCLOSURE.md','evidence/local-verification.md','docker-compose.yml','app/main.py','alembic/versions/0001_initial_schema.py','tests/test_events.py','tests/test_answers.py','scripts/finalize_local.ps1')) {
+        foreach ($required in @('events.jsonl','README.md','OPERATIONS.md','evidence/local-verification.md','docker-compose.yml','app/main.py','alembic/versions/0001_initial_schema.py','tests/test_events.py','tests/test_answers.py','scripts/finalize_local.ps1')) {
             if ($entries -notcontains $required) { throw "Archive missing $required" }
         }
         if ($entries.Count -ne $sourceFiles.Count -or (@($entries | Where-Object { $_ -match '(^|/)(?:\.env|\.local-secrets|\.git|\.venv|__pycache__|\.pytest_cache)(/|$)' }).Count -gt 0)) { throw 'Archive contents failed security verification.' }
