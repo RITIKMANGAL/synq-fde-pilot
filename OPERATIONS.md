@@ -1,31 +1,63 @@
 # Local operations
 
-## Start and check
+Use the setup steps in [README.md](README.md) for a new checkout. These commands assume the local Compose database is named `synq` and its user is `synq`; use the values in your private `.env` if you changed them.
 
-Copy `.env.example` to `.env`, replace its disposable password for your local instance, then run `docker compose up --build -d db api`. Apply the schema with `docker compose run --rm api alembic upgrade head` on a fresh database. `GET /health/live` checks the API process. `GET /health/ready` executes `SELECT 1` against PostgreSQL; it does not check the migration version. Check `docker compose ps` and `docker compose exec db pg_isready -U synq -d synq`. Check `alembic current` against the same `DATABASE_URL` used by the API.
+## Start, stop, and check
 
-## Diagnose requests
+```powershell
+docker compose up -d db api
+docker compose ps
+docker compose exec -T db pg_isready -U synq -d synq
+Invoke-RestMethod http://localhost:8000/health/live
+Invoke-RestMethod http://localhost:8000/health/ready
+docker compose run --rm -T api python -m alembic current
+```
 
-- `401`: missing or invalid bearer token. Confirm the correct token was supplied without printing it; re-provision only if recovery of the original token is impossible.
-- `403`: credential role is wrong. Feed credentials ingest; Operations and Finance credentials read.
-- `409`: the event ID has changed contents, or a document revision conflicts with recorded business fields. The last Alder fixture event is an expected `409`. Compare event ID, document ID, revision, and allowed business fields within the correct company.
-- `422`: malformed event or answer body. Check required fields, positive revision, operation-specific fields, and absence of `company_id`.
-- Repeated `5xx`: check `docker compose logs --tail 100 api db`, readiness, migration version, and database connectivity. Do not log bearer tokens or restricted excerpts while investigating.
+Stop both services with `docker compose stop api db`. The live endpoint checks the process. The ready endpoint runs `SELECT 1` against PostgreSQL; check Alembic separately. Do not remove the database volume to stop or roll back the application.
 
-For ingestion diagnosis, run `python -m scripts.report_db_state` with `DATABASE_URL` set to the intended database. The report includes company names, document IDs and revision state, and counts; it excludes token hashes, suppliers, excerpts, and event JSON. Check whether a stale event was retained without replacing the latest document state. A failed transaction can be retried using the same event ID and unchanged JSON.
+## Diagnose a problem
 
-## Verify an answer with the customer
+| Result | Check |
+| --- | --- |
+| `401` | Missing or invalid bearer token. Check the saved token privately; never paste it into logs. |
+| `403` | Wrong role. Feed credentials ingest; Operations and Finance credentials answer. |
+| `409` | Reused event ID with changed JSON, or different business fields at an already recorded document revision. The last Alder fixture event intentionally returns `409`. |
+| `422` | Invalid fields, revision, or operation-specific body. Do not send `company_id`. |
+| Repeated `5xx` | Check `docker compose logs --tail 100 api db`, readiness, database connectivity, and migration version. Keep tokens and restricted excerpts out of shared logs. |
 
-Use the reader role the customer uses. For every citation, locate the current document ID and revision, verify it is not withdrawn and is visible to that role, and compare the cited `line` byte for byte with the source excerpt. Confirm all visible supporting lines agree. Treat `insufficient_evidence` and `conflicting_evidence` as abstentions; do not pick a term from an older or hidden revision.
+For ingestion issues, run `docker compose run --rm -T api python -m scripts.report_db_state`. It prints company, document ID, current revision, withdrawal flag, and event counts/statuses without secrets or excerpts. Confirm that a stale event stayed in history without replacing the current document. Retry a failed request with the same event ID and unchanged JSON.
 
-## Backup, recovery, and rollback
+For an answer, check the reader's company and role, then verify that every cited document is current, not withdrawn, and visible to that role. Compare each cited line with the source. When visible lines disagree, the service returns `conflicting_evidence` instead of choosing a value.
 
-Before a schema change, take a database backup to a protected location, for example `docker compose exec -T db pg_dump -U synq -d synq -Fc > local-backup.dump`. Keep the dump outside source control and the Docker build context. Rehearse restoration into a **new** disposable database with `pg_restore`, then verify migration version, counts, and representative answers before considering any cutover. Never restore over the live database without a reviewed recovery plan.
+If a one-time credential token is lost, its hash cannot recover it. Verify the exact company, identity, and role before revoking only that credential, then use `scripts/provision_demo_credentials.ps1` to create a replacement and save its new token. The local finalization script has an automated recovery path **only** for the known Alder `alder_feed` lost-token case; it preserves all other identities. Do not clear companies, documents, events, or the entire credentials file.
 
-If a release behaves badly, stop new ingestion at the API entry point, preserve PostgreSQL and its volume, and redeploy the last compatible application image. Check the queued or failed event IDs before resuming ingestion; retries are safe for unchanged payloads. Do not run a destructive Alembic downgrade or delete event rows to roll back an application release. If the schema is incompatible with the previous image, prepare a forward compatibility fix and rehearse it on a disposable copy.
+## Backup and safe recovery
 
-Apply migrations explicitly before routing traffic to a new image. Rehearse against a disposable database or branch, check the generated DDL and application compatibility, and keep app and migration `DATABASE_URL` pointed to the intended database. The app uses SQLAlchemy's default connection pool; Alembic uses a `NullPool`. Ingestion uses transaction-scoped PostgreSQL advisory locks and row locks, so correctness does not depend on connection session state between transactions. A future Neon deployment must verify the chosen direct or pooled URL and behavior on Neon; this has not been done locally.
+Before a schema change, create a PostgreSQL custom-format backup and copy it to the ignored secrets directory. These commands avoid PowerShell 5.1 binary output redirection:
 
-## Known limits and next priority
+```powershell
+docker compose exec -T db pg_dump -U synq -d synq -Fc -f /tmp/synq-backup.dump
+docker compose cp db:/tmp/synq-backup.dump .local-secrets/synq-backup.dump
+```
 
-This pilot supports only the literal payment-terms question and exact `Payment terms: net N days.` lines. It has no UI, external connectors, or model account. Readiness checks connectivity rather than schema version. The next priority after local evidence is a disposable Neon migration rehearsal and real Neon smoke check, followed by a documented deployment and recovery drill.
+Keep the backup in protected storage. Rehearse restoring into a **new** disposable database, never over the live one:
+
+```powershell
+docker compose exec -T db createdb -U synq synq_recovery
+docker compose cp .local-secrets/synq-backup.dump db:/tmp/synq-backup.dump
+docker compose exec -T db pg_restore -U synq -d synq_recovery /tmp/synq-backup.dump
+```
+
+After a restore, check its Alembic revision, counts, and representative answers before any cutover. For a bad application release, stop new ingestion, keep PostgreSQL and its volume, and redeploy the last compatible app image. Check pending event IDs before resuming. Do not delete newly ingested records or use a destructive migration downgrade as an application rollback. Rehearse schema changes on a disposable copy first.
+
+## Why the database behaves this way
+
+- A credential supplies company and role. Event and document IDs are unique **within a company**, so the two companies can share IDs and supplier names. See [isolation tests](tests/test_events.py) and [answer tests](tests/test_answers.py).
+- `events.payload` keeps the complete normalized JSON for same-ID retries. `events.business_payload` keeps operation and applicable supplier, visibility, and excerpt for same-document, same-revision comparisons. PostgreSQL JSONB comparison ignores key order. Historical stale events remain available for conflict checks.
+- Keeping historical events is a deliberate choice: [the stale-revision conflict test](tests/test_events.py) would catch a change that compared only the current document.
+- One transaction records an event and updates the document. A transaction-scoped advisory lock serializes feed requests per company; the current document row also uses `FOR UPDATE`. The [concurrency test](tests/test_events.py) checks simultaneous requests on separate PostgreSQL connections. This design does not depend on connection session state between transactions.
+- Answers use only each document's latest state. They cite exact supporting lines and abstain if terms are missing or conflicting. See [answer tests](tests/test_answers.py).
+
+## Limits and next deployment work
+
+The pilot handles only the literal payment-terms question and exact `Payment terms: net N days.` lines. It has no UI or external connector. Readiness checks database connectivity, not schema version. Neon deployment remains pending: choose and verify a direct or pooled connection, rehearse the migration on a disposable branch or database, deploy, and run a real Neon read smoke check. Document the deployed secret path and safe rollback before sharing demo access.

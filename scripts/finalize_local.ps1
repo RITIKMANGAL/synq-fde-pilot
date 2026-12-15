@@ -142,7 +142,7 @@ function Assert-Documentation {
     foreach ($term in @('docker compose','alembic','provision_demo_credentials.ps1','replay_events.py','alder_feed','birch_feed','/health/ready')) {
         if (-not $readme.Contains($term)) { throw "README.md is missing $term." }
     }
-    foreach ($term in @('Diagnose requests','rollback','Backup, recovery','restoration','Known limits')) {
+    foreach ($term in @('Diagnose a problem','rollback','Backup and safe recovery','restoring','Limits and next deployment work')) {
         if ($operations -notmatch [regex]::Escape($term)) { throw "OPERATIONS.md is missing $term." }
     }
 }
@@ -373,7 +373,7 @@ try {
     $archivePath = Join-Path $distDir 'synq-fde-pilot-source.zip'
     $tempArchive = Join-Path $distDir 'synq-fde-pilot-source.tmp.zip'
     if (Test-Path -LiteralPath $tempArchive) { Remove-Item -LiteralPath $tempArchive -Force }
-    $rootFiles = @('.env.example','.gitignore','.dockerignore','Dockerfile','docker-compose.yml','requirements.txt','alembic.ini','events.jsonl','Synq AI - FDE Candidate Exercise.md','README.md','OPERATIONS.md','ENGINEERING_DECISIONS.md','LOCAL_EVIDENCE_CHECKLIST.md','AI_USAGE_DISCLOSURE.md','SUBMISSION_CHECKLIST.md')
+    $rootFiles = @('.env.example','.gitignore','.dockerignore','Dockerfile','docker-compose.yml','requirements.txt','alembic.ini','events.jsonl','Synq AI - FDE Candidate Exercise.md','README.md','OPERATIONS.md','AI_USAGE_DISCLOSURE.md','evidence/local-verification.md')
     $sourceDirs = @('app','alembic','scripts','tests')
     $sourceFiles = New-Object System.Collections.Generic.List[string]
     foreach ($file in $rootFiles) { $sourceFiles.Add((Join-Path $projectRoot $file)) }
@@ -400,7 +400,7 @@ try {
     $verify = [IO.Compression.ZipFile]::OpenRead($tempArchive)
     try {
         $entries = @($verify.Entries | ForEach-Object { $_.FullName })
-        foreach ($required in @('events.jsonl','README.md','OPERATIONS.md','docker-compose.yml','app/main.py','alembic/versions/0001_initial_schema.py','tests/test_events.py','tests/test_answers.py','scripts/finalize_local.ps1')) {
+        foreach ($required in @('events.jsonl','README.md','OPERATIONS.md','AI_USAGE_DISCLOSURE.md','evidence/local-verification.md','docker-compose.yml','app/main.py','alembic/versions/0001_initial_schema.py','tests/test_events.py','tests/test_answers.py','scripts/finalize_local.ps1')) {
             if ($entries -notcontains $required) { throw "Archive missing $required" }
         }
         if ($entries.Count -ne $sourceFiles.Count -or (@($entries | Where-Object { $_ -match '(^|/)(?:\.env|\.local-secrets|\.git|\.venv|__pycache__|\.pytest_cache)(/|$)' }).Count -gt 0)) { throw 'Archive contents failed security verification.' }
@@ -438,7 +438,7 @@ try {
         '',
         '## Credentials',
         '',
-        ($credentialEvidence | ForEach-Object { "- $_" }),
+        ('- ' + ($credentialEvidence -join "`n- ")),
         '',
         '## Fixture replay',
         '',
@@ -468,6 +468,24 @@ try {
         '- GitHub publishing, final form submission, and video recording postponed.'
     )
     [IO.File]::WriteAllLines($evidencePath,[string[]]$content,([Text.UTF8Encoding]::new($false)))
+    Set-Operation 'Update and verify final evidence in source archive'
+    $zipUpdate = [IO.Compression.ZipFile]::Open($archivePath,[IO.Compression.ZipArchiveMode]::Update)
+    try {
+        $oldEvidence = $zipUpdate.GetEntry('evidence/local-verification.md')
+        if ($null -eq $oldEvidence) { throw 'Source archive is missing local evidence.' }
+        $oldEvidence.Delete()
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zipUpdate,$evidencePath,'evidence/local-verification.md',[IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    } finally { $zipUpdate.Dispose() }
+    $zipCheck = [IO.Compression.ZipFile]::OpenRead($archivePath)
+    try {
+        $archivedEvidence = $zipCheck.GetEntry('evidence/local-verification.md')
+        if ($null -eq $archivedEvidence) { throw 'Final evidence is missing from source archive.' }
+        $evidenceStream = $archivedEvidence.Open()
+        $evidenceSha = [Security.Cryptography.SHA256]::Create()
+        try { $archiveEvidenceHash = ([BitConverter]::ToString($evidenceSha.ComputeHash($evidenceStream))).Replace('-','') }
+        finally { $evidenceSha.Dispose(); $evidenceStream.Dispose() }
+        if ($archiveEvidenceHash -ne (Get-FileHash -LiteralPath $evidencePath -Algorithm SHA256).Hash) { throw 'Archived evidence differs from final evidence.' }
+    } finally { $zipCheck.Dispose() }
     Write-Host 'Local finalization complete. Sanitized evidence: evidence/local-verification.md'
 } catch {
     $safeMessage = Get-SafeDiagnostic -Message $_.Exception.Message
