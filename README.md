@@ -2,7 +2,16 @@
 
 This service helps a procurement team find current supplier payment terms and show the exact document line behind an answer. It handles duplicate and out-of-order feed events, withdrawn documents, two companies with overlapping IDs, and documents restricted to Finance.
 
-The local service is implemented. **Neon deployment and its smoke check are pending.** See [local verification](evidence/local-verification.md) for recorded results.
+The local service is implemented and a Render deployment backed by Neon was reported on December 17, 2026. See [local verification](evidence/local-verification.md) and [deployment evidence](evidence/neon-deployment.md) for what was recorded and what still needs independent confirmation.
+
+## Live deployment
+
+- API: https://synq-fde-pilot-eni9.onrender.com
+- Swagger documentation: https://synq-fde-pilot-eni9.onrender.com/docs
+- Hosting: Render Docker service; database: Neon PostgreSQL.
+- Deployment source revision reported as `f71a8ef`. The commit exists in this repository; its association with the running Render service has not been independently verified here.
+
+The Render free instance may sleep after inactivity, so its first request can take longer. The endpoints and reported remote checks are described in [Neon deployment evidence](evidence/neon-deployment.md). The live service could not be reached from this workspace during this documentation review.
 
 ## What it does
 
@@ -51,7 +60,7 @@ For a new local database, `powershell.exe -NoProfile -ExecutionPolicy Bypass -Fi
 
 The provisioner uses `app.provision_credential`, stores only token hashes in PostgreSQL, and skips an existing identity only when its saved token matches. If an identity exists but its plaintext token is lost, stop and follow the targeted recovery guidance in [OPERATIONS.md](OPERATIONS.md); do not clear the database or credentials file.
 
-The complete local workflow is `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\finalize_local.ps1`. It checks health, provisions or verifies credentials, replays the fixture, verifies state, runs tests in `synq_test`, and writes a sanitized report and source archive. The tests **truncate application tables in `synq_test` only**; dedicate that database to tests. A prior run already completed replay and tests, so to finish only the remaining checks and packaging use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\finalize_local.ps1 -ResumeAfterTests`. Continuation rechecks existing state but does not provision, replay, or rerun tests. Failures create `evidence/finalize-local-diagnostic.log` with redacted diagnostics.
+The complete **local** workflow is `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\finalize_local.ps1`. Run it only with a local Compose database and API. It checks health, provisions or verifies credentials, replays the fixture, verifies state, runs tests in `synq_test`, and writes a sanitized report and source archive. The tests **truncate application tables in `synq_test` only**; dedicate that database to tests. `-ResumeAfterTests` rechecks existing local state and completes packaging without provisioning, replaying, or rerunning tests. Failures create `evidence/finalize-local-diagnostic.log` with redacted diagnostics.
 
 To replay separately, install the pinned Python dependencies (`python -m pip install -r requirements.txt`), then load the two saved feed tokens without displaying them:
 
@@ -125,4 +134,4 @@ The `.env` test URL must point to `synq_test` on `localhost:5433`. The suite rej
 
 Local ingestion, answers, migrations, fixture replay, and PostgreSQL tests are implemented; see [recorded evidence](evidence/local-verification.md) for what was actually run. The pilot supports only the structured payment-terms question and exact `Payment terms: net N days.` lines. It has no UI, external document connector, or model account.
 
-The assignment also calls for a **Neon-backed deployment**, migration rehearsal on a disposable database or branch, a real Neon read smoke check, and a submission video. Those are pending. Before deployment, choose and verify a direct or pooled Neon connection. Ingestion uses transaction-scoped advisory and row locks, so it does not rely on session state between transactions. Keep new records when rolling back a bad application release; see [OPERATIONS.md](OPERATIONS.md).
+The Render and Neon deployment is reported in [deployment evidence](evidence/neon-deployment.md). Its revision, Neon migration rehearsal, and remote answer checks still need supporting output or independent re-verification before they are presented as verified facts. The submission video and final submission remain pending. Ingestion uses transaction-scoped advisory and row locks, so it does not rely on connection session state between transactions. Keep new records when rolling back a bad application release; see [OPERATIONS.md](OPERATIONS.md).
